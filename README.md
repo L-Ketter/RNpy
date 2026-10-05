@@ -41,29 +41,29 @@ Ketter, L., Greb, N., Bernges, T., Zeier, W. G., Using resistor network models t
 
 ## Example usage
 
-In the first step, we will create a 3D microstructure using the `blobs3D` function from the `voxels.structures` module. The function generates a cubic microstructure, whereby the overall edge length in voxels is controlled by the `size` parameter. Voxel clusters, each containing a number of `sclust` voxels are inserted into a continuous medium until a volume fraction of `disp_volfrac` (volume fraction in %) is reached. The resulting NumPy array consists of 0s and 1s as entries, where 0 represents the continuous phase and 1 represents the dispersed phase.
+In the first step, we will create a 3D microstructure using the `blobs` function from the `voxels.structures` module. The function generates a cubic microstructure, whereby the overall edge length in voxels is controlled by the `size` parameter. Voxel clusters having a radius of r_mean, relative to the overall size, are inserted into a continuous medium until a volume fraction of `vf_disp` is reached. The resulting NumPy array consists of 0s and 1s as entries, where 0 represents the continuous phase and 1 represents the dispersed phase.
 
 **Note:**
 1. Inserted clusters overlap.
-2. The function sets the total number of clusters at the start. After all clusters are placed, any remaining difference to the target volume fraction (`disp_volfrac`) is filled with unclustered voxels.
+2. The function sets the total number of clusters at the start. After all clusters are placed, any remaining difference to the target volume fraction (`vf_disp`) is filled by attaching additional voxels to the dispersed phase.
 ```python
 from rnpy.voxels import structures
 import rnpy.networksolver as nws
 import rnpy.networkbuilder as nwb
 import rnpy.utils as utils
 
-voxel_struc = structures.blobs3D(
+arr = structures.blobs(
     size=20,
-    disp_volfrac=50,
-    sclust=10
+    vf_disp=0.3,
+    r_mean=0.1
 )
 ```
-Basic figures of small voxel structures can be made using `utils.compositefigure(voxel_struc)`. However, for larger structures, the function becomes significantly slower. For such cases and for advanced visualizations it is recommended to convert the numpy array into a .vti and do visualizations using ParaView (`.vti` export via `utils.store_data()` is shown below).
+Basic figures of small voxel structures can be made using `utils.compositefigure(arr)`. However, for larger structures, the function becomes significantly slower. For such cases and for advanced visualizations it is recommended to convert the numpy array into a .vti and do visualizations using ParaView (`.vti` export via `utils.get_vti(arr)` is shown below).
 Next, we will set up and run a resistor network. First, we create a `Network` object using the `NetworkBuilder`. We pass the 3D voxel structure together with `phase_conds`, a list where each entry corresponds to the conductivity value of the respective phase (i.e. the conductivity at index `i` is assigned to phase `i` in `voxel_struc`).
 ```python
 builder = nwb.NetworkBuilder()
 nw = builder.build(
-    voxel_struc=voxel_struc,
+    voxel_struc=arr,
     phase_conds=[3,5],
     use_gpu=False
 )
@@ -85,7 +85,7 @@ log = solver.get_log()                 # solver log
 jloc = nw.get_j_mag()                  # local current density
 u_center = nw.get_u_center()           # solution field
 utils.store_data(
-    data = [log, jloc, u_center, voxel_struc],
+    data = [log, jloc, u_center, arr],
     names = ['log.csv', 'jloc.npy', 'u_center.npy', 'voxel_struc.vti'],
     dir_path = 'my_first_try'
 )

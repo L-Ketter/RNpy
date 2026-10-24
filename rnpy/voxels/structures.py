@@ -1,10 +1,10 @@
 import numpy as np
-from numba import njit
+from numba import njit, prange
 import warnings
 from .analyze import get_neighbor_ids
 
-def _interpret_vf(vfs):
-    if len(vfs) > 1 and (np.sum(vfs) != 1 and np.sum(vfs) != 100):
+def _interpret_vf(vfs, check_sum=True):
+    if check_sum and (np.sum(vfs) != 1 and np.sum(vfs) != 100):
        raise ValueError("The sum of volume fractions must equal 1 or 100.")
     if any(vf > 1 for vf in vfs):
         warnings.warn("Volume fractions > 1 detected. Interpreting them as percentages. Please use 0-1 range in the future.")
@@ -16,14 +16,13 @@ def _get_dist_sq(p0, p1, periodic=True):
     dpx = abs(p1[0]-p0[0])
     dpy = abs(p1[1]-p0[1])
     dpz = abs(p1[2]-p0[2])
-    if periodic:
-        if dpx>0.5:
-            dpx=1.0-dpx
-        if dpy>0.5:
-            dpy=1.0-dpy
-        if dpz>0.5:
-            dpz=1.0-dpz
-    return dpx**2 + dpy**2 + dpz**2
+    if periodic and dpx>0.5:
+        dpx=1.0-dpx
+    if periodic and dpy>0.5:
+        dpy=1.0-dpy
+    if periodic and dpz>0.5:
+        dpz=1.0-dpz
+    return dpx*dpx + dpy*dpy + dpz*dpz
 
 @njit
 def _fill_blobs(arr, size, s_blob, p_blobs, seed=None):
@@ -88,7 +87,7 @@ def blobs(size, vf_disp, r_mean, fill_random=False, fill_attach=True, seed=None)
     np.ndarray
         A 3D cubic array with the dispersed phase inclusions represented by 1s and the continuous phase by 0s.
     """
-    vf_disp = _interpret_vf([vf_disp])[0]
+    vf_disp = _interpret_vf([vf_disp], check_sum=False)[0]
     rng = np.random.default_rng(seed)
     s_blob = int(4/3*np.pi*(r_mean*size)**3)  # approximate number of voxels per cluster based on a mean radius
     n_vox_disp = int(size**3*vf_disp)
@@ -216,20 +215,65 @@ def stack_series(size, vfs):
     arr = id_lst.reshape((size, size, size))
     return arr
 
-@njit
-def _fill_spheres(arr, p_spheres, radii, periodic=True):
+@njit(parallel=True)
+def _fill_spheres(arr, p_spheres, radii, l_bdry, periodic=True):
     nx, ny, nz = arr.shape
-    for i in range(nx):
-        for j in range(ny):
-            for k in range(nz):
-                p_vox = ((i+0.5)/nx, (j+0.5)/ny, (k+0.5)/nz)
-                for s, radius in enumerate(radii):
-                    dist_sq = _get_dist_sq(p_vox, p_spheres[s], periodic=periodic)
-                    if dist_sq <= radius**2:
-                        arr[i,j,k] = 1
-                        break
+    n_spheres = len(radii)
+    radii_inner_sq = radii**2
+    radii_outer = radii + l_bdry
+    radii_outer_sq = radii_outer**2
+    for i in prange(nx):
+        s_prev=-1
+        x = (i+0.5)/nx
 
-def random_spheres(size, n_spheres, r_range, periodic=True, seed=None):
+        candidates = np.empty(n_spheres, dtype=np.int64)
+        candidate_dx = np.empty(n_spheres, dtype=np.float64)
+        n_candidates = 0
+        for s in range(n_spheres):
+            dx = abs(x - p_spheres[s, 0])
+            if periodic and dx > 0.5:
+                dx = 1.0 - dx
+            if dx <= radii_outer[s]:
+                candidates[n_candidates] = s
+                candidate_dx[n_candidates] = dx
+                n_candidates += 1
+
+        for j in range(ny):
+            y = (j+0.5)/ny
+            for k in range(nz):
+                z = (k+0.5)/nz
+                if arr[i,j,k] == 1:
+                    continue
+                # check if previous sphere contains the current voxel
+                if s_prev >= 0 and len(radii) > 1:
+                    dist_sq = _get_dist_sq((x, y, z), p_spheres[s_prev], periodic=periodic)
+                    if dist_sq <= radii_inner_sq[s_prev]:
+                        arr[i,j,k] = 1
+                        continue
+                # check all spheres if the previous sphere does not contain the current voxel
+                for q in range(n_candidates):
+                    s = candidates[q]
+                    p_sphere = p_spheres[s]
+                    dx = candidate_dx[q]
+                    dy = abs(y - p_sphere[1])
+                    if periodic and dy > 0.5:
+                        dy = 1.0 - dy
+                    if dy > radii_outer[s]:
+                        continue
+                    dz = abs(z - p_sphere[2])
+                    if periodic and dz > 0.5:
+                        dz = 1.0 - dz
+                    if dz > radii_outer[s]:
+                        continue
+                    dist_sq = dx*dx + dy*dy + dz*dz
+                    if dist_sq <= radii_inner_sq[s]:
+                        arr[i,j,k] = 1
+                        s_prev = s
+                        break
+                    elif dist_sq <= radii_outer_sq[s]:
+                        arr[i,j,k] = 2
+
+def random_spheres(size, r_range, l_bdry=0, n_spheres=None, vf_range=None, periodic=True, seed=None):
     """
     Generate a 3D cubic array with randomly placed overlapping spheres.
 
@@ -242,6 +286,9 @@ def random_spheres(size, n_spheres, r_range, periodic=True, seed=None):
     r_range : list
         Minimum and maximum radius of the spheres in normalized units (0-1).
         Radii are uniformly sampled within this range.
+    l_bdry : float
+        Boundary layer thickness for the spheres in normalized units (0-1).
+        Default is 0.
     periodic : bool
         Whether to apply periodic boundary conditions when placing spheres.
     seed : int
@@ -251,13 +298,44 @@ def random_spheres(size, n_spheres, r_range, periodic=True, seed=None):
     -------
     np.ndarray
         A 3D cubic array with randomly placed spheres.
-        Spheres are represented by 1s and the background by 0s.
+        The background is represented by 0s, spheres by 1s, and the boundary layer by 2s.
     """
     rng = np.random.default_rng(seed)
-    p_spheres = rng.random((n_spheres, 3))
-    r_spheres = r_range[0] + (r_range[1]-r_range[0]) * (rng.random(n_spheres))
+    r_min, r_max = r_range
     arr = np.zeros((size, size, size), dtype=int)
-    _fill_spheres(arr, p_spheres, r_spheres, periodic=periodic)
+    if vf_range:
+        arr_old = arr.copy()
+        vf_min, vf_max = _interpret_vf(vf_range, check_sum=False)
+        n_spheres_ini = int(arr.size*vf_min / ( (4/3) * np.pi * np.ceil(r_max*arr.shape[0])**3 ))
+        r_spheres_ini = r_min + (r_max-r_min) * (rng.random(n_spheres_ini))
+        p_spheres_ini = rng.random((n_spheres_ini, 3))
+        _fill_spheres(arr, p_spheres_ini, r_spheres_ini, l_bdry, periodic=periodic)
+        vf = (arr==1).sum()/arr.size
+        if vf > vf_max:
+            arr = arr_old
+            vf = 0
+        overshot = False
+        while vf < vf_min or vf > vf_max:
+            arr_old = arr.copy()
+            vf_old = vf.copy()
+            if not overshot:
+                n_spheres_add = max(1, int(arr.size*(vf_min-vf) / ( (4/3) * np.pi * np.ceil(r_max*arr.shape[0])**3 )))
+            else:
+                n_spheres_add = 1
+            r_sphere_add = r_min + (r_max-r_min) * (rng.random(n_spheres_add))
+            p_sphere_add = rng.random((n_spheres_add, 3))
+            _fill_spheres(arr, p_sphere_add, r_sphere_add, l_bdry, periodic=periodic)
+            vf = (arr==1).sum()/arr.size
+            if vf > vf_max:
+                arr = arr_old
+                vf = vf_old
+                overshot = True
+            else:
+                overshot = False
+    else:
+        r_spheres = r_min + (r_max-r_min) * (rng.random(n_spheres))
+        p_spheres = rng.random((n_spheres, 3))
+        _fill_spheres(arr, p_spheres, r_spheres, l_bdry, periodic=periodic)
     return arr
 
 def ordered_rods(size, r_rod, d_space):

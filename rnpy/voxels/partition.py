@@ -57,9 +57,8 @@ def get_boundary_contacting_labels(labels, boundaries=['x0','xN']):
     """
     Divide labels into those that contact the specified boundaries and those that do not.
     A label is marked as contacting only if it contacts every specified boundary.
-    Note: it is important to label the connected components correctly before using this function
-    e.g. to study percolating connected components do not chose periodic conditions along
-    the direction of percolation during labeling.
+    Note: If you want to study percolation, it is important to first generate
+    the connected components. Note: Do not choose periodic conditions along the measurement direction.
 
     Parameters
     ----------

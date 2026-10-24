@@ -1,5 +1,6 @@
 import numpy as np
 from numba import njit
+from skimage.measure import marching_cubes, mesh_surface_area
 
 def get_neighbor_ids(arr, periodic=[True, True, True]):
     """
@@ -38,31 +39,33 @@ def get_neighbor_ids(arr, periodic=[True, True, True]):
     return nbr_ids[slicing]
 
 @njit
-def fill_analysis_fast(arr, nbrs, num_vox, surf_area_conts):
+def surf_analysis_by_counts(arr, nbrs, surf_areas):
     nx, ny, nz = arr.shape
+    bdry_val = nbrs.max()
     for i in range(nx):
         for j in range(ny):
             for k in range(nz):
                 val = arr[i,j,k]
-                num_vox[val] += 1
                 for nbr in nbrs[i,j,k]:
-                    if nbr == val:
+                    if nbr == val or nbr == bdry_val:
                         continue
-                    surf_area_conts[val, nbr] += 1
+                    surf_areas[val, nbr] += 1
+    return surf_areas
 
-def analyze_phase_by_env(arr, periodic=(False, False, False)):
+def analyze_phase_by_env(arr, surf_method='counting'):
     """
     Analyze the voxel structure to determine the number of voxels and surface area contacts for each phase.
-    Note: If non-periodic boundary conditions are used, the boundary voxels get assigned a unique id that is +1
-    higher than the maximum id in the voxel structure.
+    Note: Contacts with the boundaries are ignored. Only internal interfaces are considered.
 
     Parameters
     ----------
     arr : np.ndarray
         The voxel structure array.
-    periodic : tuple of bool, optional
-        A tuple of three boolean values indicating whether periodic boundaries
-        are considered in the x, y, and z directions, respectively. Default is (False, False, False).
+    surf_method : str, optional
+        The method to use for surface analysis. Options are 'counting' or 'marching_cubes'.
+        Note if 'marching_cubes' is used, the surface area fractions can only be determined
+        for two- or three-phase systems only.
+        Default is 'counting'.
 
     Returns
     -------
@@ -73,25 +76,61 @@ def analyze_phase_by_env(arr, periodic=(False, False, False)):
             - "surf_ids": Array of unique surface ids in contact with the phase.
             - "surf_fracs": Array of surface area fractions for each unique surface id.
     """
-    nbrs = get_neighbor_ids(arr, periodic=periodic)
-    ids = np.unique(nbrs)
-    num_vox = np.zeros(ids.max()+1)
-    surf_area_conts = np.zeros((ids.max()+1, ids.max()+1))
-    #num_vox = np.zeros_like(ids)
-    fill_analysis_fast(arr, nbrs, num_vox, surf_area_conts)
+    ids, num_vox = np.unique(arr, return_counts=True)
+    n = len(ids)
     results = {}
-    for id_x in ids:
-        num_surf = surf_area_conts[id_x,:].sum()
-        if num_surf > 0:
-            surf_fracs = np.array([
-                surf_area_conts[id_x, id_y] / num_surf
-                for id_y in ids
-            ])
-        else:
-            surf_fracs = np.zeros(len(ids))
+    for i, id_x in enumerate(ids):
         results[id_x] = {}
-        results[id_x]['num_vox'] = num_vox[id_x]
-        results[id_x]['num_surf'] = num_surf
-        results[id_x]['surf_ids'] = ids
-        results[id_x]['surf_fracs'] = surf_fracs
+        results[id_x]['ids'] = ids
+        results[id_x]['num_vox'] = num_vox[i]
+
+    if surf_method == 'counting':
+        nbrs = get_neighbor_ids(arr, periodic=[False, False, False])
+        surf_areas = np.zeros((ids.max()+1, ids.max()+1))
+        surf_areas = surf_analysis_by_counts(arr, nbrs, surf_areas)
+        for id_x in ids:
+            num_surf = surf_areas[id_x,:].sum()
+            if num_surf > 0:
+                surf_fracs = np.array([
+                    surf_areas[id_x, id_y] / num_surf
+                    for id_y in ids
+                ])
+            else:
+                surf_fracs = np.zeros(n)
+            results[id_x]['num_surf'] = num_surf
+            results[id_x]['surf_fracs'] = surf_fracs
+
+    if surf_method == 'marching_cubes':
+        surf_areas = []
+        for id_x in ids:
+            verts, faces, _, _ = marching_cubes(
+                (arr==id_x).astype(float),
+                level=0.5,
+                spacing=(1, 1, 1)
+            )
+            area_id_x = mesh_surface_area(verts, faces)
+            surf_areas.append(area_id_x)
+        if n == 2:
+            s_01 = surf_areas[0]
+            inter = np.array([
+                [0, s_01],
+                [s_01, 0]
+            ])
+        if n == 3:
+            s_01 = (surf_areas[0]+surf_areas[1]-surf_areas[2]) / 2
+            s_02 = (surf_areas[0]+surf_areas[2]-surf_areas[1]) / 2
+            s_12 = (surf_areas[1]+surf_areas[2]-surf_areas[0]) / 2
+            inter = np.array([
+                [0, s_01, s_02],
+                [s_01, 0, s_12],
+                [s_02, s_12, 0]
+            ])
+        for i, id_x in enumerate(ids):
+            num_surf = surf_areas[i]
+            results[id_x]['num_surf'] = num_surf
+            if n == 2 or n == 3:
+                if surf_areas[i] > 0:
+                    results[id_x]['surf_fracs'] = inter[i] / num_surf
+                else:
+                    results[id_x]['surf_fracs'] = np.zeros(n)
     return results

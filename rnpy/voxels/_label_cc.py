@@ -1,6 +1,6 @@
 import numpy as np
 import networkx  as nx
-from skimage.measure import label
+from skimage import measure
 
 def _relabel(labels):
     """
@@ -17,7 +17,7 @@ def _get_cc_labels(arr, phase_id, periodic=[False, False, False],
     """
     Get the labels of the connected components of a given phase in the voxel structure.
     """
-    labels = label(arr == phase_id, connectivity=1)
+    labels = measure.label(arr == phase_id, connectivity=1)
     if not any(periodic):
         return labels
     else:

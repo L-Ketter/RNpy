@@ -1,6 +1,6 @@
 import numpy as np
 from numba import njit
-from skimage.measure import marching_cubes, mesh_surface_area
+from skimage import measure
 
 def get_neighbor_ids(arr, periodic=[True, True, True]):
     """
@@ -63,7 +63,7 @@ def analyze_phase_by_env(arr, surf_method='counting'):
         The voxel structure array.
     surf_method : str, optional
         The method to use for surface analysis. Options are 'counting' or 'marching_cubes'.
-        Note if 'marching_cubes' is used, the surface area fractions can only be determined
+        Note if 'marching_cubes' is used, the surface area fractions can be determined
         for two- or three-phase systems only.
         Default is 'counting'.
 
@@ -73,8 +73,8 @@ def analyze_phase_by_env(arr, surf_method='counting'):
         Dictionary containing analysis results for each phase. Each entry contains:
             - "num_vox": Number of voxels of the phase.
             - "num_surf": Number of surface voxels in contact with other phases.
-            - "surf_ids": Array of unique surface ids in contact with the phase.
-            - "surf_fracs": Array of surface area fractions for each unique surface id.
+            - "surf_ids": Array of unique surface ids.
+            - "surf_fracs": Array of surface area fractions in contact with other phases for each unique surface id.
     """
     ids, num_vox = np.unique(arr, return_counts=True)
     n = len(ids)
@@ -108,7 +108,7 @@ def analyze_phase_by_env(arr, surf_method='counting'):
                 level=0.5,
                 spacing=(1, 1, 1)
             )
-            area_id_x = mesh_surface_area(verts, faces)
+            area_id_x = measure.mesh_surface_area(verts, faces)
             surf_areas.append(area_id_x)
         if n == 2:
             s_01 = surf_areas[0]

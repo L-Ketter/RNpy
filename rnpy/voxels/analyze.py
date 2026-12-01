@@ -39,9 +39,10 @@ def get_neighbor_ids(arr, periodic=[True, True, True]):
     return nbr_ids[slicing]
 
 @njit
-def surf_analysis_by_counts(arr, nbrs, surf_areas):
+def surf_analysis_by_counts(arr, nbrs):
     nx, ny, nz = arr.shape
     bdry_val = nbrs.max()
+    surf_areas = np.zeros((arr.max()+1, arr.max()+1))
     for i in range(nx):
         for j in range(ny):
             for k in range(nz):
@@ -73,6 +74,8 @@ def analyze_phase_by_env(arr, surf_method='counting'):
         Dictionary containing analysis results for each phase. Each entry contains:
             - "num_vox": Number of voxels of the phase.
             - "num_surf": Number of surface voxels in contact with other phases.
+            - "spec_surf": Specific surface area per volume
+                          (surface area of the phase divided by analyzed volume)
             - "surf_ids": Array of unique surface ids.
             - "surf_fracs": Array of surface area fractions in contact with other phases for each unique surface id.
     """
@@ -86,24 +89,21 @@ def analyze_phase_by_env(arr, surf_method='counting'):
 
     if surf_method == 'counting':
         nbrs = get_neighbor_ids(arr, periodic=[False, False, False])
-        surf_areas = np.zeros((ids.max()+1, ids.max()+1))
-        surf_areas = surf_analysis_by_counts(arr, nbrs, surf_areas)
+        surf_areas = surf_analysis_by_counts(arr, nbrs)
         for id_x in ids:
             num_surf = surf_areas[id_x,:].sum()
             if num_surf > 0:
-                surf_fracs = np.array([
-                    surf_areas[id_x, id_y] / num_surf
-                    for id_y in ids
-                ])
+                surf_fracs = surf_areas[id_x,:] / num_surf
             else:
                 surf_fracs = np.zeros(n)
             results[id_x]['num_surf'] = num_surf
+            results[id_x]['spec_surf'] = num_surf / arr.size
             results[id_x]['surf_fracs'] = surf_fracs
 
-    if surf_method == 'marching_cubes':
+    elif surf_method == 'marching_cubes':
         surf_areas = []
         for id_x in ids:
-            verts, faces, _, _ = marching_cubes(
+            verts, faces, _, _ = measure.marching_cubes(
                 (arr==id_x).astype(float),
                 level=0.5,
                 spacing=(1, 1, 1)
@@ -128,6 +128,7 @@ def analyze_phase_by_env(arr, surf_method='counting'):
         for i, id_x in enumerate(ids):
             num_surf = surf_areas[i]
             results[id_x]['num_surf'] = num_surf
+            results[id_x]['spec_surf'] = num_surf / np.prod((np.array(arr.shape)-1))
             if n == 2 or n == 3:
                 if surf_areas[i] > 0:
                     results[id_x]['surf_fracs'] = inter[i] / num_surf

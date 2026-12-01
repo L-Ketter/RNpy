@@ -1,5 +1,6 @@
 import os
 import numpy as np
+import cupy as cp
 import pandas as pd
 import matplotlib.pyplot as plt
 from .network import Network as nw
@@ -20,9 +21,8 @@ def store_data(data, names, dir_path=os.getcwd()):
     """
     if not os.path.exists(dir_path):
         os.makedirs(dir_path)
-
     for obj, name in zip(data, names):
-        if isinstance(obj, np.ndarray):
+        if isinstance(obj, (np.ndarray, cp.ndarray)):
             obj = nw._shuttle_to_cpu(obj)
             if name.endswith('.npy'):
                 np.save(os.path.join(dir_path, name[:-4]), obj)
